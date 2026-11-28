@@ -126,8 +126,10 @@ public sealed class AriadnePlugin : IDalamudPlugin
         {
             var traps = _traps.Nearby;
             var circles = _avoidCircles.Current;
+            var stalls = _move.StallCircles; // what the move in progress has stalled against
             return [.. traps.Select(t => new[] { t.X, t.Y, t.Z, RevealedTraps.Radius }),
-                .. circles.Select(c => new[] { c.X, c.Y, c.Z, c.W })];
+                .. circles.Select(c => new[] { c.X, c.Y, c.Z, c.W }),
+                .. stalls.Select(c => new[] { c.X, c.Y, c.Z, c.W })];
         };
         _move.Hunts = _hunts;
         _ipc = new AriadneIpc(PluginInterface, _broker, () => _zoneWatcher.CurrentCacheKey, _follower, _move,

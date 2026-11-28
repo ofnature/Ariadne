@@ -16,7 +16,11 @@ namespace Ariadne.Movement;
 internal sealed class MoveRequest : IDisposable
 {
     public bool TaskInProgress => _pending != null || _rideReport != null || _teleport != null || _meshWait.Waiting
-        || _held != null || _dismounting;
+        || _held != null || _dismounting || _backOffPlan != null;
+
+    /// <summary>What the current move has stalled against, for the planner to pad round
+    /// (StallMemory). Empty between moves: the circles belong to the move that met them.</summary>
+    public Vector4[] StallCircles => _goal == null ? [] : _stalls.Circles;
     public string LastResult { get; private set; } = "";
     public int RetriesUsed { get; private set; }
 
@@ -68,6 +72,9 @@ internal sealed class MoveRequest : IDisposable
     private DateTime _dismountSince;
 
     private readonly FutilityCounter _futility;
+    private readonly StallMemory _stalls = new();
+    private Task<MeshBroker.PathAnswer>? _backOffPlan; // the step back after a stall where the last one was
+    private bool _backingOff;                          // ... being walked; the re-plan follows it
     private Task<MeshBroker.PathAnswer>? _pending;
     private Task<bool>? _rideReport; // a Cosmoliner line that did not carry us, being reported before the re-plan
     private IGoal? _goal;
@@ -171,6 +178,7 @@ internal sealed class MoveRequest : IDisposable
         RetriesUsed = 0;
         _meshWait.Reset();
         _futility.Reset();
+        _stalls.Clear();
         _goal = goal;
         _smart = smart;
         _upgraded = false;
@@ -221,6 +229,8 @@ internal sealed class MoveRequest : IDisposable
             _teleport = null;
         }
         _pending = null;
+        _backOffPlan = null;
+        _backingOff = false;
         _goal = null;
         _following = false;
         _held = null;
@@ -288,6 +298,17 @@ internal sealed class MoveRequest : IDisposable
             return;
         }
 
+        if (_backOffPlan != null)
+        {
+            if (!_backOffPlan.IsCompleted)
+                return;
+            var plan = _backOffPlan;
+            _backOffPlan = null;
+            if (_goal != null)
+                StartBackOff(plan);
+            return;
+        }
+
         if (_pending is { IsCompleted: true } task)
         {
             _pending = null;
@@ -315,7 +336,12 @@ internal sealed class MoveRequest : IDisposable
         }
         if (!_follower.IsRunning)
         {
-            if (_following)
+            if (_backingOff)
+            {
+                _backingOff = false;
+                Request(); // stepped back: now the circle ahead has room to bend the route
+            }
+            else if (_following)
                 Conclude();
             return;
         }
@@ -726,6 +752,15 @@ internal sealed class MoveRequest : IDisposable
         if (_follower.IsExternalPath || _goal == null)
             return;
 
+        // Stalled while stepping back from a stall: whatever is behind us, plan from here.
+        if (_backingOff)
+        {
+            _backingOff = false;
+            _follower.Stop();
+            Request();
+            return;
+        }
+
         // Stalled on the straight stretch past the end of the mesh: something real is in the
         // way, and a new route would end at the same edge and try the same line. End here.
         if (_tail && _follower.Waypoints.Count <= 1)
@@ -751,8 +786,47 @@ internal sealed class MoveRequest : IDisposable
         }
 
         RetriesUsed++;
+        // Remember what is ahead, and when this stall is where the last one was, step back
+        // before planning: the re-path in between changed nothing, and from here the planner
+        // shrinks the circle off the start until it is gone (StallMemory).
+        if (!fly && _playerPosition() is { } at && _follower.Waypoints.Count > 0)
+        {
+            var toward = _follower.Waypoints[0];
+            if (_stalls.Record(at, toward) && StallMemory.BackOffPoint(at, toward) is { } back)
+            {
+                _log($"[Move] stalled at {remaining:0}y out, where the last recovery started — stepping back "
+                    + $"{StallMemory.BackOff:0.#}y and planning round what is ahead (futile {_futility.FutileAttempts}/{_config.StallRetries})");
+                _follower.Stop();
+                _following = false;
+                LastResult = "backing off…";
+                _backOffPlan = _broker.FindPathDetailedAsync(at, back, false, null);
+                return;
+            }
+        }
         _log($"[Move] stalled at {remaining:0}y out â€” re-pathing (futile {_futility.FutileAttempts}/{_config.StallRetries})");
         _follower.Stop();
+        Request();
+    }
+
+    /// <summary>Walk the step back, when the mesh has one: a short route that ends where it was
+    /// asked to. Anything else (no mesh behind us, a route that wanders) and the plan is made
+    /// from where we stand, as before.</summary>
+    private void StartBackOff(Task<MeshBroker.PathAnswer> plan)
+    {
+        var answer = plan.IsCompletedSuccessfully ? plan.Result : null;
+        if (answer is { Waypoints.Count: > 0, Partial: false } && _playerPosition() is { } at)
+        {
+            var length = Vector3.Distance(at, answer.Waypoints[0]);
+            for (var i = 1; i < answer.Waypoints.Count; i++)
+                length += Vector3.Distance(answer.Waypoints[i - 1], answer.Waypoints[i]);
+            if (length <= StallMemory.BackOff * 1.5f)
+            {
+                _follower.Move(answer.Waypoints, false, destinationTolerance: 0, external: false);
+                _backingOff = true;
+                return;
+            }
+        }
+        _log("[Move] no clear step back on the mesh — planning from here");
         Request();
     }
 }

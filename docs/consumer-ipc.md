@@ -127,6 +127,20 @@ meanwhile - it is a different key. `Ariadne.CaptureZone` still forces a rebuild 
 key; with the layout in the key it is no longer needed to pick up construction, and calling it from
 several clients on their own islands is fine (different keys; the service builds one at a time).
 
+**A stall recovery that gained nothing steps back and plans round what is ahead** (2026-11-28, asked
+for by Calypso). Every stall of a walking move Ariadne planned is remembered as a circle a yalm ahead
+of the stall on the heading that stalled (radius 2 y), sent to the planner as a padded obstacle for
+the rest of that move. The first stall re-plans from where the character stands, as before. A stall
+within 1.5 y of the previous one means that re-plan changed nothing, so the character first walks
+2.5 y straight back (a planned route; skipped when the mesh has none) and plans from there: the
+planner shrinks obstacles off the start, so a circle the character is pressed against does nothing.
+Measured on the Island Sanctuary with a gathering node on the first leg: from the stall position the
+route passed 0.2 to 0.9 y from the node's centre whatever the circle; from the step back, 2.3 y.
+`LastResult` reads `"backing off…"` meanwhile. The futility budget is unchanged (`StallRetries`
+recoveries without gaining ground, then `stuck (Ny short)`); the step back is not an attempt of its
+own. Externally supplied paths (`Path.MoveTo`) are untouched, as are flying moves. The circles end
+with the move.
+
 **A hole in the mesh under the character is walked out of** (2026-10-18). When the planner has
 no mesh within its five-yalm snap of where the character stands (`startOffMesh`), Ariadne-planned
 moves look for the surface at the character's height within `StraightTailMax` (default 20 y) and

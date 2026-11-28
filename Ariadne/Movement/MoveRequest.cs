@@ -10,7 +10,7 @@ namespace Ariadne.Movement;
 // "Get me to the goal": optionally teleports first (Lifestream, when an attuned aetheryte
 // beats travelling directly), asks the broker (Mnemosyne) for a path off-thread, hands the
 // result to the follower on the framework thread, checks the goal live while following,
-// and owns stall recovery â€” on a stall it re-paths from the current position, budgeted by
+// and owns stall recovery — on a stall it re-paths from the current position, budgeted by
 // ground gained. Ported from vnavmesh's AsyncMoveRequest; goals, teleport legs and the
 // retry loop are the new parts.
 internal sealed class MoveRequest : IDisposable
@@ -24,14 +24,14 @@ internal sealed class MoveRequest : IDisposable
     public string LastResult { get; private set; } = "";
     public int RetriesUsed { get; private set; }
 
-    /// <summary>"teleporting to Xâ€¦" while a teleport leg is in flight; "" otherwise.</summary>
-    public string TeleportStatus => _teleport is { } t ? $"teleporting to {t.Name}â€¦" : "";
+    /// <summary>"teleporting to X…" while a teleport leg is in flight; "" otherwise.</summary>
+    public string TeleportStatus => _teleport is { } t ? $"teleporting to {t.Name}…" : "";
 
     /// <summary>What the move is doing while nothing is being followed yet, for the window.</summary>
     public string PhaseText => _teleport != null ? TeleportStatus
-        : _held != null ? "calling the mountâ€¦"
-        : _dismounting ? "putting the mount awayâ€¦"
-        : "pathfindingâ€¦";
+        : _held != null ? "calling the mount…"
+        : _dismounting ? "putting the mount away…"
+        : "pathfinding…";
 
     /// <summary>Per-session override of config.PreferFlying (set over IPC); null = config.</summary>
     public bool? PreferFlyingOverride { get; set; }
@@ -191,11 +191,11 @@ internal sealed class MoveRequest : IDisposable
         {
             fly = true;
             _upgraded = true;
-            _log($"[Move] flight is unlocked here and {goal.Describe()} is {TeleportPlanner.Horizontal(from.Value, goal.Target):0}y away â€” flying instead of walking");
+            _log($"[Move] flight is unlocked here and {goal.Describe()} is {TeleportPlanner.Horizontal(from.Value, goal.Target):0}y away — flying instead of walking");
         }
         _fly = fly;
 
-        // Teleport leg first when a crystal wins on ETA. Ariadne's own surface only â€” the
+        // Teleport leg first when a crystal wins on ETA. Ariadne's own surface only — the
         // vnavmesh.* compat gates never reach here with aetherytes on. Escapes never teleport.
         if (smart && UseAetherytes && _teleports != null && goal is not GoalAway)
         {
@@ -208,10 +208,10 @@ internal sealed class MoveRequest : IDisposable
                     _teleportIdleSince = null;
                     _landed = false;
                     LastResult = TeleportStatus;
-                    _log($"[Move] {goal.Describe()} is {plan.DirectSeconds:0}s direct, {plan.ViaSeconds:0}s via {plan.Name} â€” teleporting first");
+                    _log($"[Move] {goal.Describe()} is {plan.DirectSeconds:0}s direct, {plan.ViaSeconds:0}s via {plan.Name} — teleporting first");
                     return true;
                 }
-                _log($"[Move] Lifestream declined the teleport to {plan.Name} â€” going direct");
+                _log($"[Move] Lifestream declined the teleport to {plan.Name} — going direct");
             }
             else if (why.Length > 0)
             {
@@ -245,7 +245,7 @@ internal sealed class MoveRequest : IDisposable
     /// Dropping the path is the only honest answer, whoever supplied the waypoints.
     ///
     /// The test is the territory, not the cache key. A festival layer or a shared-group state
-    /// changes the key inside one zone â€” the mesh changed, the coordinates did not â€” and a
+    /// changes the key inside one zone — the mesh changed, the coordinates did not — and a
     /// consumer-supplied path there is still its owner's to keep
     /// (docs/externally-supplied-paths.md).
     /// </summary>
@@ -264,7 +264,7 @@ internal sealed class MoveRequest : IDisposable
 
         Stop();
         LastResult = "zone changed";
-        _log($"[Move] zone changed ({previous} -> {territory}) â€” path dropped, the old coordinates mean nothing here");
+        _log($"[Move] zone changed ({previous} -> {territory}) — path dropped, the old coordinates mean nothing here");
     }
 
     /// <summary>Framework-thread tick: drives the teleport leg, promotes a finished pathfind
@@ -360,14 +360,14 @@ internal sealed class MoveRequest : IDisposable
         var drift = Vector3.Distance(_goal.Target, _plannedTarget);
         if (drift > GoalDriftRepath)
         {
-            _log($"[Move] goal moved {drift:0}y since the path was planned â€” re-pathing");
+            _log($"[Move] goal moved {drift:0}y since the path was planned — re-pathing");
             _follower.Stop();
             Request();
             return;
         }
         if (!overhead && _flight is not { IsFlying: true } && HuntMarkOnRoute(pos) is { } mark)
         {
-            _log($"[Move] {mark.Name} is on the route ahead â€” re-pathing around it");
+            _log($"[Move] {mark.Name} is on the route ahead — re-pathing around it");
             _follower.Stop();
             Request();
         }
@@ -457,7 +457,7 @@ internal sealed class MoveRequest : IDisposable
         else if (_mount.GaveUp)
         {
             _held = null;
-            _log("[Move] the mount would not come out â€” walking instead");
+            _log("[Move] the mount would not come out — walking instead");
             _fly = false;
             _upgraded = false;
             Request();
@@ -482,7 +482,7 @@ internal sealed class MoveRequest : IDisposable
         else if (_dismount.GaveUp)
         {
             _dismounting = false;
-            _log("[Move] the mount would not go away â€” leaving it out");
+            _log("[Move] the mount would not go away — leaving it out");
         }
     }
 
@@ -499,9 +499,9 @@ internal sealed class MoveRequest : IDisposable
         {
             // The service answers `meshNotReady` while it is still decoding the zone's volume, off
             // the request (measured: ~1.9 s for a field zone). Retrying is the whole point of the
-            // result â€” see MeshWait, and the consumer contract in MeshBroker.
+            // result — see MeshWait, and the consumer contract in MeshBroker.
             LastResult = "waiting for mesh";
-            _log($"[Move] this zone's volume is still loading â€” retrying in {_meshWait.RetryDelayMs} ms ({_meshWait.Retries}/{_meshWait.MaxRetries})");
+            _log($"[Move] this zone's volume is still loading — retrying in {_meshWait.RetryDelayMs} ms ({_meshWait.Retries}/{_meshWait.MaxRetries})");
             return; // the goal stays: we still want to go there
         }
         if (answer.Waypoints.Count == 0)
@@ -530,8 +530,8 @@ internal sealed class MoveRequest : IDisposable
         {
             _held = answer;
             _mount.Reset();
-            LastResult = "calling the mountâ€¦";
-            _log($"[Move] the route to {_goal?.Describe()} flies â€” calling the mount first");
+            LastResult = "calling the mount…";
+            _log($"[Move] the route to {_goal?.Describe()} flies — calling the mount first");
             return;
         }
         Follow(answer);
@@ -545,7 +545,7 @@ internal sealed class MoveRequest : IDisposable
                 + $"({answer.Waypoints[0].Y - at.Y:+0.0;-0.0}y from your feet), last {answer.Waypoints[^1]:f1}");
         // Steer it as what it is, not as what was asked for: a fly request the planner answered
         // with the ground ("groundFaster") is a walk route, and followed as a flight every rising
-        // waypoint was a takeoff attempt â€” a jump, a glide, a landing, over and over.
+        // waypoint was a takeoff attempt — a jump, a glide, a landing, over and over.
         var flies = FlightPreference.NeedsFlight(answer.Legs, answer.Result, _fly);
         _follower.Move(answer.Waypoints, flies, destinationTolerance: 0, external: false, legs: answer.Legs);
         _following = true;
@@ -559,7 +559,7 @@ internal sealed class MoveRequest : IDisposable
         {
             _teleport = null;
             LastResult = _landed ? $"landed at {plan.Name} but the zone never became ready" : $"teleport to {plan.Name} never landed";
-            _log($"[Move] {LastResult} â€” giving up");
+            _log($"[Move] {LastResult} — giving up");
             _goal = null;
             return;
         }
@@ -579,7 +579,7 @@ internal sealed class MoveRequest : IDisposable
             if (!_broker.NavIsReady)
                 return;
             _teleport = null;
-            _log($"[Move] landed at {plan.Name} â€” pathing on to {_goal!.Describe()}");
+            _log($"[Move] landed at {plan.Name} — pathing on to {_goal!.Describe()}");
             Request();
             return;
         }
@@ -589,7 +589,7 @@ internal sealed class MoveRequest : IDisposable
         if (now - _teleportIdleSince > TeleportIdleGrace)
         {
             _teleport = null;
-            _log($"[Move] teleport to {plan.Name} never started â€” going direct");
+            _log($"[Move] teleport to {plan.Name} never started — going direct");
             Request();
         }
     }
@@ -609,7 +609,7 @@ internal sealed class MoveRequest : IDisposable
         }
         var goal = _goal!;
         _following = false;
-        LastResult = "pathfindingâ€¦";
+        LastResult = "pathfinding…";
         _log($"[Move] {(_fly ? "fly" : "walk")} to {goal.Describe()}");
         // Hand the range to the planner as a goal tolerance, not just to the follower. An NPC
         // behind a counter is an off-mesh goal: without a tolerance the server can only answer
@@ -678,7 +678,7 @@ internal sealed class MoveRequest : IDisposable
         _log(offTheMesh
             ? $"[Move] no mesh within the planner's reach of where you stand ({from:f1}) - looking for the surface within {radius:0}y"
             : $"[Move] the route begins {RouteSanity.Describe(offset!.Value)} at {answer.Waypoints[0]:f1}: the mesh has no "
-                + $"surface where you stand ({from:f1}) and the start fell onto another level â€” looking for the surface nearby");
+                + $"surface where you stand ({from:f1}) and the start fell onto another level — looking for the surface nearby");
         var surface = await _broker.NearestPointAsync(from, radius, RouteSanity.MaxStartOffset, reachableOnly: false)
             .ConfigureAwait(false);
         if (surface is { } s && MathF.Abs(s.Y - from.Y) <= RouteSanity.MaxStartOffset)
@@ -696,7 +696,7 @@ internal sealed class MoveRequest : IDisposable
             _log($"[Move] no mesh within {radius:0}y of where you stand at this height");
             return answer; // startOffMesh, as the planner said
         }
-        _log("[Move] no surface within reach to plan from â€” refusing the route that runs on the other level");
+        _log("[Move] no surface within reach to plan from — refusing the route that runs on the other level");
         return new MeshBroker.PathAnswer("startOffSurface", [], surface, false);
     }
 
@@ -746,7 +746,7 @@ internal sealed class MoveRequest : IDisposable
     private void OnStalled(Vector3 destination, bool fly, float range)
     {
         // Externally-supplied paths (Path.MoveTo) are not ours to recover: their waypoints
-        // may encode knowledge the mesh lacks â€” Minerva's dodge corners bend around AOEs a
+        // may encode knowledge the mesh lacks — Minerva's dodge corners bend around AOEs a
         // mesh re-path would walk straight through. Leave the path running; the owner polls
         // Path.StallCount and re-plans with the geometry knowledge it actually has.
         if (_follower.IsExternalPath || _goal == null)
@@ -773,12 +773,12 @@ internal sealed class MoveRequest : IDisposable
         }
 
         // Attempts are budgeted by ground gained, not by count: a re-path that closed
-        // ProgressMinGain since the last one clears the futility count (Odysseus's rule â€”
+        // ProgressMinGain since the last one clears the futility count (Odysseus's rule —
         // progress buys the clock back). Only consecutive futile recoveries give up.
         var remaining = _playerPosition() is { } pos ? (destination - pos).Length() : float.MaxValue;
         if (_futility.RecordAttempt(remaining))
         {
-            _log($"[Move] {_futility.FutileAttempts} recoveries without gaining ground â€” giving up ({remaining:0}y short)");
+            _log($"[Move] {_futility.FutileAttempts} recoveries without gaining ground — giving up ({remaining:0}y short)");
             LastResult = $"stuck ({remaining:0}y short)";
             _follower.Stop();
             _goal = null;
@@ -803,7 +803,7 @@ internal sealed class MoveRequest : IDisposable
                 return;
             }
         }
-        _log($"[Move] stalled at {remaining:0}y out â€” re-pathing (futile {_futility.FutileAttempts}/{_config.StallRetries})");
+        _log($"[Move] stalled at {remaining:0}y out — re-pathing (futile {_futility.FutileAttempts}/{_config.StallRetries})");
         _follower.Stop();
         Request();
     }

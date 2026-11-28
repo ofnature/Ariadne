@@ -49,6 +49,7 @@ internal sealed class Request
     public float[]? AvoidCenter { get; set; }
     public float? AvoidRadius { get; set; }
     public float[][]? Avoid { get; set; } // findPath: [x, y, z, radius] circles for walk legs
+    public float[][]? Obstacles { get; set; } // findPath: [x, y, z, radius] cylinders walk routes pad round (revealed deep-dungeon traps)
     public float[]? Point { get; set; }
     public float? HalfExtentXZ { get; set; }
     public float? HalfExtentY { get; set; }

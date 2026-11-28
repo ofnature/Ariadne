@@ -124,7 +124,7 @@ internal sealed class MnemosyneClient : IDisposable
 
     public Task<FindPathResponse?> FindPathAsync(string cacheKey, float[] from, float[] to, bool fly,
         float? tolerance, float[]? avoidCenter, float avoidRadius, CancellationToken cancel = default,
-        float[][]? avoid = null)
+        float[][]? avoid = null, float[][]? obstacles = null)
         => SendAsync<FindPathResponse>(new Request
         {
             Op = "findPath", CacheKey = cacheKey, From = from, To = to, Fly = fly,
@@ -132,6 +132,7 @@ internal sealed class MnemosyneClient : IDisposable
             AvoidCenter = avoidCenter,
             AvoidRadius = avoidCenter == null ? null : avoidRadius,
             Avoid = avoid,
+            Obstacles = obstacles,
         }, cancel);
 
     public Task<PointResponse?> NearestPointAsync(string cacheKey, float[] point, float halfExtentXZ, float halfExtentY,

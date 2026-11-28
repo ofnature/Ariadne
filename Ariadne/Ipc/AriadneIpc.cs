@@ -16,13 +16,16 @@ internal sealed class AriadneIpc : IDisposable
 
     public AriadneIpc(IDalamudPluginInterface pluginInterface, MeshBroker broker, Func<string> currentCacheKey,
         Movement.PathFollower follower, Movement.MoveRequest move, Func<int> syncBudgetMs,
-        Func<bool> servesVnavmesh, Movement.HuntMarks hunts)
+        Func<bool> servesVnavmesh, Movement.HuntMarks hunts, Movement.AvoidCircles circles)
     {
         _pluginInterface = pluginInterface;
 
         // hunt-mark avoidance: a hold that lapses unless renewed (consumer-ipc.md)
         RegisterFunc("Avoid.HuntMarks", (string owner, int seconds) => hunts.Hold(owner, seconds));
         RegisterFunc("Avoid.HuntMarksActive", () => hunts.Active);
+        // circles a consumer's walking routes keep off (Charon's likely trap spots): a lease per owner,
+        // replaced by each call, released by an empty set or 0 seconds; padded round, never sealing
+        RegisterFunc("Avoid.Circles", (string owner, float[] set, int seconds) => circles.Hold(owner, set, seconds));
 
         RegisterFunc("IsConnected", () => broker.MnemosyneConnected);
         // True while the vnavmesh.* names are answered by Ariadne (vnavmesh absent, or taken

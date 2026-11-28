@@ -4,8 +4,9 @@ using System.Collections.Generic;
 
 namespace Ariadne.Movement;
 
-/// <summary>How a leg of a planned route is travelled.</summary>
-internal enum LegMode { Walk, Fly }
+/// <summary>How a leg of a planned route is travelled. Ride: carried by the game along a fixed line
+/// (the Cosmoliner's ziplines); the leg is its landing waypoint (RideAttempt).</summary>
+internal enum LegMode { Walk, Fly, Ride }
 
 /// <summary>
 /// What the follower does at a leg boundary, before travelling that leg's waypoints. The
@@ -13,7 +14,7 @@ internal enum LegMode { Walk, Fly }
 /// cannot perform yet is logged and the leg is followed as-is — refusing the path would be
 /// worse than walking it without the mount/dismount the planner asked for.
 /// </summary>
-internal enum LegTransition { Mount, JumpOff, Land, Dismount, Teleport }
+internal enum LegTransition { Mount, JumpOff, Land, Dismount, Teleport, Zipline }
 
 /// <summary>
 /// One span of a multi-modal route: a run of waypoints sharing a movement mode, plus the
@@ -28,9 +29,11 @@ internal sealed record PathLeg(LegMode Mode, LegTransition? Enter, ulong EnterAr
 
     public bool Covers(int waypointIndex) => waypointIndex >= First && waypointIndex < End;
 
+    public static string Name(LegMode mode) => mode switch { LegMode.Fly => "fly", LegMode.Ride => "ride", _ => "walk" };
+
     public string Describe()
     {
-        var mode = Mode == LegMode.Fly ? "fly" : "walk";
+        var mode = Name(Mode);
         return Enter is { } enter ? $"{mode} (enter: {enter.ToString().ToLowerInvariant()})" : mode;
     }
 }
@@ -57,6 +60,7 @@ internal static class PathLegs
             {
                 "walk" => LegMode.Walk,
                 "fly" => LegMode.Fly,
+                "ride" => LegMode.Ride,
                 _ => (LegMode?)null, // a mode we cannot travel: drop the leg, keep the path
             };
             if (mode is not { } m || w.First < 0 || w.First >= waypointCount)
@@ -101,6 +105,7 @@ internal static class PathLegs
         "land" => LegTransition.Land,
         "dismount" => LegTransition.Dismount,
         "teleport" => LegTransition.Teleport,
+        "zipline" => LegTransition.Zipline,
         _ => null,
     };
 }

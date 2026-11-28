@@ -40,6 +40,9 @@ internal sealed class MeshBroker : IDisposable
     /// <summary>Circles every walking route keeps clear of: the hunt marks near the player while
     /// a consumer holds avoidance on (empty otherwise). Set by the plugin.</summary>
     public Func<Movement.HuntMarks.Mark[]>? AvoidMarks { get; set; }
+    /// <summary>What walk routes are padded round, as [x, y, z, radius]: revealed deep-dungeon traps
+    /// (Movement.RevealedTraps) and consumers' Avoid.Circles leases (Movement.AvoidCircles).</summary>
+    public Func<float[][]>? Obstacles { get; set; }
 
     /// <summary>What the service is building right now, as of the last poll: a build of any zone
     /// (it builds one at a time, for the whole fleet), its 0..1 progress, and whether it is this
@@ -115,6 +118,9 @@ internal sealed class MeshBroker : IDisposable
     private const int MaxActivity = 100;
 
     private volatile string _currentKey = "";
+
+    /// <summary>The zone key the broker is serving now; empty before the first zone.</summary>
+    public string CurrentKey => _currentKey;
 
     public MeshBroker(MnemosyneClient client, CacheSeeder seeder, VnavIpc vnav,
         Func<bool> autoSeed, Func<bool> buildOnMiss, Func<string, Task<Zone.SceneCaptureDto?>> captureScene,
@@ -235,11 +241,13 @@ internal sealed class MeshBroker : IDisposable
         {
             // walk legs only: a flying mount is not aggroed, and the service ignores them for fly
             var marks = fly ? null : AvoidMarks?.Invoke();
+            var obstacles = fly ? null : Obstacles?.Invoke();
             resp = await _client.FindPathAsync(key, [from.X, from.Y, from.Z], [to.X, to.Y, to.Z], fly,
                 tolerance,
                 avoidCenter is { } c ? [c.X, c.Y, c.Z] : null,
                 avoidRadius,
-                avoid: marks is { Length: > 0 } ? [.. marks.Select(m => new[] { m.Center.X, m.Center.Y, m.Center.Z, m.Radius })] : null).ConfigureAwait(false);
+                avoid: marks is { Length: > 0 } ? [.. marks.Select(m => new[] { m.Center.X, m.Center.Y, m.Center.Z, m.Radius })] : null,
+                obstacles: obstacles is { Length: > 0 } ? obstacles : null).ConfigureAwait(false);
         }
         finally
         {
@@ -263,7 +271,7 @@ internal sealed class MeshBroker : IDisposable
         var qualifiers = (resp.Partial ? " partial" : "") + (result is not "ok" ? $" [{result}]" : "");
         var points = waypoints.Where(w => w.Length >= 3).Select(w => new Vector3(w[0], w[1], w[2])).ToList();
         var legs = ParseLegs(resp.Legs, points.Count, waypoints.Length);
-        var legSummary = legs is { Count: > 0 } ? $" ({string.Join("→", legs.Select(l => l.Mode == LegMode.Fly ? "fly" : "walk"))})" : "";
+        var legSummary = legs is { Count: > 0 } ? $" ({string.Join("→", legs.Select(l => PathLeg.Name(l.Mode)))})" : "";
         Activity($"findPath: {points.Count} waypoints{qualifiers}{legSummary} ({sw.Elapsed.TotalMilliseconds:0.0}ms)");
         return new PathAnswer(result, points, nearest, resp.Partial, legs);
     }
@@ -591,11 +599,22 @@ internal sealed class MeshBroker : IDisposable
     /// each client rebuilding the zone in turn.</param>
     private async Task WatchUntilReadyAsync(string cacheKey, WatchMode mode)
     {
+        // The re-query runs once this watch has let go of the zone. Run inside it, a mesh that
+        // landed as Mnemosyne's offline baseline asked for an upgrade watch on the same key, found
+        // this one still holding it, and returned without capturing: every Pilgrim's Traverse floor
+        // set kept its game-files mesh (2026-11-21), because the service builds one in seconds.
+        if (await WatchCoreAsync(cacheKey, mode).ConfigureAwait(false))
+            await QueryAsync(cacheKey).ConfigureAwait(false);
+    }
+
+    /// <summary>The watch itself. True when a mesh is there and the zone should be queried again.</summary>
+    private async Task<bool> WatchCoreAsync(string cacheKey, WatchMode mode)
+    {
         var force = mode == WatchMode.Forced;
         lock (_activityLock)
         {
             if (!_watching.Add(cacheKey))
-                return; // already being watched; a second poller would only double the asks
+                return false; // already being watched; a second poller would only double the asks
         }
         try
         {
@@ -633,8 +652,7 @@ internal sealed class MeshBroker : IDisposable
                     case WatchAction.Requery:
                         SetProgress(cacheKey, -1);
                         Activity($"mesh for '{cacheKey}' is there (~{started.Elapsed.TotalSeconds:0}s)");
-                        await QueryAsync(cacheKey).ConfigureAwait(false);
-                        return;
+                        return true;
 
                     case WatchAction.SendCapture:
                         capture ??= await SettledCaptureAsync(cacheKey).ConfigureAwait(false);
@@ -682,12 +700,13 @@ internal sealed class MeshBroker : IDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    return; // unloading: a build carries on server-side, and the next visit re-queries it
+                    return false; // unloading: a build carries on server-side, and the next visit re-queries it
                 }
             }
 
             if (_currentKey == cacheKey)
                 Activity($"no mesh for '{cacheKey}' within {WatchBudgetMs / 60_000}min — giving up for this visit");
+            return false;
         }
         finally
         {

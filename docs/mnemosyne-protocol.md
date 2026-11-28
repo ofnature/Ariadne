@@ -233,7 +233,7 @@ at the threshold; now it completes, ending the same 1.8 m from the goal as the w
 when the server plans multi-modally it adds `legs`:
 
 ```
-legs: [ { mode: "walk"|"fly", enter?: "mount"|"jumpOff"|"land"|"dismount"|"teleport",
+legs: [ { mode: "walk"|"fly"|"ride", enter?: "mount"|"jumpOff"|"land"|"dismount"|"teleport"|"zipline",
           enterArg?: <aetheryteId>, first: <index into waypoints>, count: <n> } ]
 ```
 
@@ -249,6 +249,30 @@ followed on foot and the log says so). `mount`, `dismount`, `jumpOff` and `telep
 and logged as not-yet-executed, and the leg is followed as-is. An unknown mode drops that leg
 only, an unknown transition is ignored, a span past the end of `waypoints` is clamped, and a
 server that sends no `legs` at all gets the old flat-list behaviour.
+
+**Cosmoliner rides** (spec'd and implemented both sides 2026-11-14). In the Cosmic Exploration
+zones (Sinus Ardorum, Phaenna, Oizys, Auxesia) the service also plans walk routes over the
+Cosmoliner: zipline lines you board by running into a trigger box, which carry you one way to a
+landing faster than a mount. A route that rides marks each ride as its own leg:
+
+    legs: [ {mode:"walk", first:0, count:10},
+            {mode:"ride", enter:"zipline", first:10, count:1},   // the landing
+            {mode:"walk", first:11, count:6}, ... ]
+
+- The waypoint before a ride leg is the line's trigger; the ride leg's one waypoint is where the
+  game sets you down. Run into the trigger and let the game carry you; do not steer toward the
+  landing, which is a straight line through the air.
+- A ride is taken when it beats walking by at least 20%, or when the goal cannot be walked to at
+  all (some areas join only by the lines). Walks under 150 y are never offered a ride.
+- `etaSeconds` is the planned time, rides included.
+- A consumer that ignores `legs` still gets a followable route: walking into the trigger boards
+  the line, and the next waypoint is where it lands.
+- Which lines run on a world is community progress the layout does not record. A consumer that
+  reaches a trigger and is not carried reports it (`reportTraversal`, mode `ride`, below) and asks
+  again; the service then routes without that line for 30 minutes.
+
+Ariadne follows ride legs (RideAttempt): into the trigger, hands off while carried, reports every
+ride, and re-plans when a line does not carry.
 
 ### `nearestPoint` / `isPointOnMesh` / `pointOnFloor`  (spec'd 2026-08-24, Mnemosyne session)
 
@@ -678,7 +702,7 @@ Build result goes into the built store under `cacheKey` exactly as `TryBuild`'s 
 does; from there the normal `zoneStatus`/`getMesh`/seed machinery takes over.
 
 ### `reportTraversal`
-`{ cacheKey, from: [x,y,z], to: [x,y,z], mode: "walk"|"fly"|"direct", success: bool, note? }`
+`{ cacheKey, from: [x,y,z], to: [x,y,z], mode: "walk"|"fly"|"direct"|"ride", success: bool, note? }`
 → `{ ok }` (spec'd 2026-08-23; **implemented server-side 2026-08-24**)
 Feedback channel from execution back into the mesh (Ariadne PLAN.md §2): the follower (or
 a consumer like Odysseus) reports that a traversal succeeded where the mesh said no-path
@@ -694,6 +718,12 @@ merge into a `count` rather than adding a row, since a follower re-reports the s
 from a slightly different spot on every attempt. The viewer's edit mode draws them as dashed
 candidates, cyan for links and amber for blocks; `Mnemosyne.Cli doors <zone> --record` files
 mesh-sealed doors into the same store.
+
+`mode: "ride"` (2026-11-14) is different: not evidence for the mesh but the Cosmoliner's
+running state. `from` is the line's trigger and `to` its landing, as the route gave them (the
+service matches the line within 10 y of both). `success: false` (reached the trigger, not
+carried) leaves the line out of routes for 30 minutes; `success: true` (carried) puts it back.
+Answered `ok: false` when no line starts and ends there.
 
 ### `notifyMeshBuilt`
 `{ cacheKey, path }` → `{ ok }`

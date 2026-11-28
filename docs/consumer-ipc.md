@@ -86,6 +86,26 @@ marks do not aggro a flying mount. What it never does:
   marked `avoidIgnored`.
 - **Avoid paths you supplied** (`Path.MoveTo`). Your path is yours.
 
+| Gate | Signature | Notes |
+|---|---|---|
+| `Ariadne.Avoid.Circles` | `(string owner, float[] circles, int seconds) → bool` | for the next `seconds`, every walking route Ariadne plans (`SimpleMove.*`, `Nav.Pathfind*`) keeps off these circles, flat `x, y, z, radius` each, at most 64. A call replaces that owner's set; an empty array or `seconds` 0 releases it. Returns whether that owner's circles are now in force (false on a release, an empty owner, or a length that is not a multiple of 4) |
+
+Added 2026-11-22 for Charon's likely deep-dungeon trap spots (owner `Charon.LikelyTraps`, renewed
+every 2 s with `seconds` 6). A lease per owner, like the hunt-mark hold, so a consumer that
+stops cannot leave circles behind. The circles are padded round (findPath `obstacles`, exactly as
+Ariadne's own revealed traps are), not costed (`avoid`): measured in Pilgrim's Traverse, a 2.5 y
+cost circle in a corridor changed nothing, since the corridor is one poly, while padding bent
+the route round it inside the corridor. So:
+- **It never refuses a route.** Padding moves a route only where there is room to pass; where a
+  corridor is too narrow, the route goes through the circle unchanged. Each circle is shrunk off
+  the start and the goal, so standing on one never means a loop round it. Circles that do not
+  block are kept when one does: each is padded on its own.
+- **It bends, it does not detour.** A circle moves the route inside the corridor it is in; it
+  never sends the route through another room. Use it for spots worth stepping round, not ones
+  worth a long way round.
+- A route already being walked is not re-planned when the circles change; the next plan uses
+  them. Fly legs and `Path.MoveTo` ignore them.
+
 Stall recovery is built in, two detectors: hard stall (displacement below threshold —
 frozen against a wall) and soft stall (not closing on the destination — the ±4y
 tree-wobble that defeats displacement checks). On either, Ariadne re-paths from the

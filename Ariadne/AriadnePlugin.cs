@@ -13,6 +13,7 @@ using Dalamud.Plugin;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using static Ariadne.Service;
 
@@ -38,6 +39,9 @@ public sealed class AriadnePlugin : IDalamudPlugin
     private readonly Windows.Dock.DockLayoutShare _dockLayout;
     private readonly AriadneConfig _config;
     private readonly ZoneWatcher _zoneWatcher;
+    private readonly DeepDungeonFloorLog _deepDungeonLog;
+    private readonly RevealedTraps _traps;
+    private readonly AvoidCircles _avoidCircles;
     private readonly MeshBroker _broker;
     private readonly ReadyTracker _tracker;
     private readonly GameStatePusher _pusher;
@@ -90,6 +94,7 @@ public sealed class AriadnePlugin : IDalamudPlugin
             () => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency);
 
         _zoneWatcher = new ZoneWatcher(Framework);
+        _deepDungeonLog = new DeepDungeonFloorLog(PluginInterface.ConfigDirectory.FullName, () => _zoneWatcher.CurrentCacheKey);
 
         _pusher = new GameStatePusher(SampleGameState,
             s => client.UpdateGameStateAsync(s.CacheKey, s.TerritoryId, [s.Pos.X, s.Pos.Y, s.Pos.Z], s.Rotation, s.Flying,
@@ -115,9 +120,18 @@ public sealed class AriadnePlugin : IDalamudPlugin
 
         _hunts = new HuntMarks(_config, m => Log.Information(m));
         _broker.AvoidMarks = () => _hunts.Nearby;
+        _traps = new RevealedTraps(m => Log.Information(m));
+        _avoidCircles = new AvoidCircles(m => Log.Information(m));
+        _broker.Obstacles = () =>
+        {
+            var traps = _traps.Nearby;
+            var circles = _avoidCircles.Current;
+            return [.. traps.Select(t => new[] { t.X, t.Y, t.Z, RevealedTraps.Radius }),
+                .. circles.Select(c => new[] { c.X, c.Y, c.Z, c.W })];
+        };
         _move.Hunts = _hunts;
         _ipc = new AriadneIpc(PluginInterface, _broker, () => _zoneWatcher.CurrentCacheKey, _follower, _move,
-            () => _config.SyncGateBudgetMs, () => _vnavCompat?.Owned == true, _hunts);
+            () => _config.SyncGateBudgetMs, () => _vnavCompat?.Owned == true, _hunts, _avoidCircles);
 
         // Registers nothing until its first Tick, so the window lambdas never run before
         // _mainWindow is assigned.
@@ -239,10 +253,12 @@ public sealed class AriadnePlugin : IDalamudPlugin
         using (MainThreadTrace.Enter("ready tracker")) _tracker.Tick();
         using (MainThreadTrace.Enter("compat gate policy")) _vnavCompat.Tick();
         using (MainThreadTrace.Enter("hunt marks")) _hunts.Tick(ClientState.TerritoryType, ObjectTable.LocalPlayer?.Position);
+        using (MainThreadTrace.Enter("revealed traps")) _traps.Tick(ObjectTable.LocalPlayer?.Position);
         using (MainThreadTrace.Enter("game state push")) _pusher.Tick();
         using (MainThreadTrace.Enter("path follower")) _follower.Update(fwk);
         using (MainThreadTrace.Enter("move request update")) _move.Update();
         using (MainThreadTrace.Enter("dtr entry")) _dtr.Update();
+        using (MainThreadTrace.Enter("deep dungeon floor log")) _deepDungeonLog.Tick();
         _navReadyShared[0] = _broker.MnemosyneConnected && _broker.NavIsReady;
     }
 
@@ -305,6 +321,18 @@ public sealed class AriadnePlugin : IDalamudPlugin
                 ?? (MainThreadTrace.StartError.Length > 0 ? $"not recording — {MainThreadTrace.StartError}" : "not recording");
             ChatGui.Print($"[Ariadne] v{PluginVersion}, trace: {where}");
             Log.Information($"[Ariadne] v{PluginVersion}, trace: {where}");
+            return;
+        }
+        // "/ariadne where": the position and zone key, logged, so a spot the mesh gets wrong can be
+        // probed offline (Mnemosyne.Cli probe/trace) without guessing coordinates from a screenshot
+        if (args.Trim().Equals("where", StringComparison.OrdinalIgnoreCase))
+        {
+            var p = ObjectTable.LocalPlayer?.Position;
+            var line = p is { } at
+                ? $"at ({at.X:f1}, {at.Y:f1}, {at.Z:f1}) in '{_broker.CurrentKey}'"
+                : "no player";
+            ChatGui.Print("[Ariadne] " + line);
+            Log.Information("[Ariadne] where: " + line);
             return;
         }
         // "/ariadne aetherytes": the zone's crystals as the teleport planner sees them

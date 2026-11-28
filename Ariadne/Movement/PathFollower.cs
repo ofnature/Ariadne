@@ -84,6 +84,11 @@ internal sealed class PathFollower : IDisposable
     /// The follower keeps going unless the handler calls Stop().</summary>
     public event Action<Vector3, bool, float>? OnStalled;
 
+    /// <summary>Raised on the framework thread when a ride leg ends: trigger, landing, whether the
+    /// line carried the character, and for how long. A line that did not carry leaves the path
+    /// stopped where it stands; the handler re-plans (MoveRequest reports the line first).</summary>
+    public event Action<Vector3, Vector3, bool, TimeSpan>? OnRide;
+
     private readonly AriadneConfig _config;
     private readonly OverrideCamera _camera = new();
     private readonly OverrideMovement _movement = new();
@@ -100,6 +105,8 @@ internal sealed class PathFollower : IDisposable
     private int _legsConsumed;   // waypoints popped off the head; legs index into the original array
     private bool _landingHold;   // a `land` transition is waiting for the ground
     private bool _flyPath = true; // the request-level mode, for waypoints no leg covers
+    private List<Vector3> _route = []; // the waypoints as handed over: a ride leg's trigger is the one before its landing
+    private RideAttempt? _ride;        // a ride leg in progress
 
     private Vector3? _posPreviousFrame;
     private DateTime _nextJump;
@@ -132,6 +139,8 @@ internal sealed class PathFollower : IDisposable
     {
         _waypoints.Clear();
         _waypoints.AddRange(waypoints);
+        _route = [.. waypoints];
+        _ride = null;
         _flyPath = fly;
         IgnoreDeltaY = !fly;
         _takeoff.Reset();
@@ -163,6 +172,7 @@ internal sealed class PathFollower : IDisposable
     public void SteerTo(Vector3 target)
     {
         _waypoints.Clear();
+        _ride = null;
         IsExternalPath = true;
         FinishedNaturally = false;
         SteerTarget = target;
@@ -180,6 +190,7 @@ internal sealed class PathFollower : IDisposable
     public void Stop()
     {
         _waypoints.Clear();
+        _ride = null;
         SteerTarget = null;
         IsExternalPath = false;
         FinishedNaturally = false;
@@ -252,6 +263,9 @@ internal sealed class PathFollower : IDisposable
             return;
         }
 
+        if (_ride != null && UpdateRide(player.Position))
+            return;
+
         var inFlight = Service.Condition[ConditionFlag.InFlight];
 
         // A pending `land`: hold the walk leg until the game says we are down. The waypoints
@@ -269,7 +283,7 @@ internal sealed class PathFollower : IDisposable
         // stands in where no leg covers us. Height keeps mattering until we are down — with
         // walk semantics a ground waypoint passes on horizontal distance alone, so a descent
         // could end the path in mid-air.
-        var ignoreDeltaY = _legIndex >= 0 ? _legs[_legIndex].Mode == LegMode.Walk : !_flyPath;
+        var ignoreDeltaY = _legIndex >= 0 ? _legs[_legIndex].Mode != LegMode.Fly : !_flyPath;
         if (_takeoff.Abandoned)
             ignoreDeltaY = true; // flying looks unavailable here: walk the path
         if (_landingHold || (_landing.GaveUp && inFlight))
@@ -345,6 +359,12 @@ internal sealed class PathFollower : IDisposable
         if (leg is { } l)
         {
             Service.Log.Info($"[Follow] leg {_legIndex + 1}/{_legs.Count}: {l.Describe()}, {l.Count} waypoints");
+            if (l.Mode == LegMode.Ride && l.First > 0 && l.First < _route.Count)
+            {
+                var entry = _route[l.First - 1];
+                var landing = _route[l.First];
+                _ride = new RideAttempt(entry, landing, Vector3.Distance(entry, landing), DateTime.Now);
+            }
             switch (l.Enter)
             {
                 case LegTransition.Land:
@@ -369,8 +389,58 @@ internal sealed class PathFollower : IDisposable
     private void UpdateLegLabel() =>
         CurrentLeg = _landingHold
             ? "landing"
-            : _legIndex >= 0 ? $"leg {_legIndex + 1}/{_legs.Count}: {(_legs[_legIndex].Mode == LegMode.Fly ? "fly" : "walk")}"
+            : _ride != null ? $"leg {_legIndex + 1}/{_legs.Count}: riding the Cosmoliner"
+            : _legIndex >= 0 ? $"leg {_legIndex + 1}/{_legs.Count}: {PathLeg.Name(_legs[_legIndex].Mode)}"
             : "";
+
+    /// <summary>A ride leg this frame. True when it has decided the movement (boarding: run into the
+    /// trigger, never at the far end of the line; carried: hands off, the game is driving; not
+    /// carried: stop and report); false once landed, so the next leg starts this same frame.</summary>
+    private bool UpdateRide(Vector3 player)
+    {
+        var ride = _ride!;
+        switch (ride.Update(player, DateTime.Now))
+        {
+            case RideState.Boarding:
+                OverrideAFK.ResetTimers();
+                _movement.Enabled = MovementAllowed;
+                _movement.DesiredPosition = ride.Entry;
+                _posPreviousFrame = player;
+                return true;
+            case RideState.Carried:
+                _movement.Enabled = false;
+                _posPreviousFrame = player;
+                return true;
+            case RideState.Landed:
+                _ride = null;
+                if (_waypoints.Count > 0 && Vector3.Distance(_waypoints[0], ride.Landing) < 0.5f)
+                {
+                    _waypoints.RemoveAt(0); // set down: the landing is reached, whatever the tolerance says
+                    _legsConsumed++;
+                }
+                _stall.Reset();
+                _progress.Reset();
+                UpdateLegLabel();
+                Service.Log.Info($"[Follow] rode the Cosmoliner {Vector3.Distance(ride.Entry, ride.Landing):0}y in {ride.Duration.TotalSeconds:0.0}s");
+                OnRide?.Invoke(ride.Entry, ride.Landing, true, ride.Duration);
+                if (_waypoints.Count > 0)
+                    return false;
+                // the landing was the route's end
+                FinishedNaturally = true;
+                _posPreviousFrame = player;
+                _movement.Enabled = _camera.Enabled = false;
+                _movement.DesiredPosition = player;
+                CurrentLeg = "";
+                _signal.Set(false);
+                return true;
+            default:
+                _ride = null;
+                _movement.Enabled = false;
+                Service.Log.Info("[Follow] the Cosmoliner line did not carry us");
+                OnRide?.Invoke(ride.Entry, ride.Landing, false, TimeSpan.Zero);
+                return true;
+        }
+    }
 
     private unsafe void ExecuteJump()
     {

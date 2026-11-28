@@ -15,7 +15,7 @@ namespace Ariadne.Movement;
 // retry loop are the new parts.
 internal sealed class MoveRequest : IDisposable
 {
-    public bool TaskInProgress => _pending != null || _teleport != null || _meshWait.Waiting
+    public bool TaskInProgress => _pending != null || _rideReport != null || _teleport != null || _meshWait.Waiting
         || _held != null || _dismounting;
     public string LastResult { get; private set; } = "";
     public int RetriesUsed { get; private set; }
@@ -69,6 +69,7 @@ internal sealed class MoveRequest : IDisposable
 
     private readonly FutilityCounter _futility;
     private Task<MeshBroker.PathAnswer>? _pending;
+    private Task<bool>? _rideReport; // a Cosmoliner line that did not carry us, being reported before the re-plan
     private IGoal? _goal;
     private bool _fly;
     private Vector3 _plannedTarget;
@@ -119,11 +120,13 @@ internal sealed class MoveRequest : IDisposable
         _log = log;
         _futility = new FutilityCounter(config.ProgressMinGain, config.StallRetries);
         _follower.OnStalled += OnStalled;
+        _follower.OnRide += OnRide;
     }
 
     public void Dispose()
     {
         _follower.OnStalled -= OnStalled;
+        _follower.OnRide -= OnRide;
         _pending = null; // don't block unload on a slow pipe; the task completes into nothing
     }
 
@@ -272,6 +275,16 @@ internal sealed class MoveRequest : IDisposable
         if (_dismounting)
         {
             UpdateDismounting();
+            return;
+        }
+
+        if (_rideReport != null)
+        {
+            if (!_rideReport.IsCompleted)
+                return;
+            _rideReport = null;
+            if (_goal != null)
+                Request(); // the service has the line down now: this route goes without it
             return;
         }
 
@@ -681,6 +694,27 @@ internal sealed class MoveRequest : IDisposable
             return await _broker.FindPathDetailedAsync(from, p, _fly, null).ConfigureAwait(false);
         }
         return new MeshBroker.PathAnswer("noEscapePoint", [], null, false);
+    }
+
+    /// <summary>A Cosmoliner ride ended. Every ride is reported: one that carried brings its line
+    /// back into routes, and its time is what the planner's ride speed should be. One that did not
+    /// (the line is not built on this world yet) is reported first and the route re-planned once
+    /// that is recorded, so the new route goes without it.</summary>
+    private void OnRide(Vector3 entry, Vector3 landing, bool carried, TimeSpan duration)
+    {
+        var report = _broker.ReportTraversalAsync(entry, landing, "ride", carried);
+        var length = Vector3.Distance(entry, landing);
+        if (carried)
+        {
+            _log($"[Move] Cosmoliner: carried {length:0}y in {duration.TotalSeconds:0.0}s"
+                + (duration.TotalSeconds > 1 ? $" ({length / duration.TotalSeconds:0.0} y/s)" : ""));
+            return;
+        }
+        if (_follower.IsExternalPath || _goal == null)
+            return;
+        _log($"[Move] the Cosmoliner line at {entry:0.0} did not carry us (not built here yet?) — re-planning without it");
+        _follower.Stop();
+        _rideReport = report;
     }
 
     private void OnStalled(Vector3 destination, bool fly, float range)

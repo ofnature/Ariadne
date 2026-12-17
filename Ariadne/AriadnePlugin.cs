@@ -82,7 +82,14 @@ public sealed class AriadnePlugin : IDalamudPlugin
                 try { return SceneCapture.CaptureActive(cacheKey); }
                 catch (Exception ex) { Log.Warning($"Scene capture failed: {ex.Message}"); return null; }
             }),
-            m => { Log.Information(m); MainThreadTrace.Note(m); });
+            m => { Log.Information(m); MainThreadTrace.Note(m); },
+            // where the service finds meshes, live captures first (MeshStandIn). Always under the
+            // real %APPDATA%, whichever data folder this client runs from: the service is shared.
+            [
+                Path.Combine(ServiceLauncher.AppDataRoot, "Mnemosyne", "captured"),
+                Path.Combine(ServiceLauncher.AppDataRoot, "XIVLauncher", "pluginConfigs", "vnavmesh", "meshcache"),
+                Path.Combine(ServiceLauncher.AppDataRoot, "Mnemosyne", "built"),
+            ]);
 
         // Two pipelines can be measured now, and each is recorded when it answers: vnavmesh's own
         // build or cache load (the milestone-5 comparison) and Ariadne's, whose number is the one

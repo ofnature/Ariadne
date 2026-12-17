@@ -193,6 +193,7 @@ internal sealed class MainWindow : Window
         ImGui.SameLine();
         var (color, label) = snapshot.Status switch
         {
+            _ when snapshot.StandInKey != null => (Yellow, "using another season's mesh while this one is built"),
             ZoneMeshStatus.NotReady => (Grey, "not ready (loading)"),
             ZoneMeshStatus.LocalCurrent => (Green, "cached locally — vnavmesh will skip its build"),
             ZoneMeshStatus.MnemosyneCached => (Yellow, "cached in Mnemosyne — seed to hand it to vnavmesh"),
@@ -204,6 +205,8 @@ internal sealed class MainWindow : Window
 
         DrawKeyValue("cache key", _zoneWatcher.CurrentCacheKey);
         DrawKeyValue("layout key", _zoneWatcher.CurrentKey);
+        if (snapshot.StandInKey is { } standIn)
+            DrawKeyValue("standing in", standIn);
         if (snapshot.MeshPath is { } path)
             DrawKeyValue("mesh file", path);
         if (_zoneWatcher.Interrupted)

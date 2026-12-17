@@ -26,7 +26,12 @@ internal enum ZoneMeshStatus
 // talk to this, never to the client/seeder directly.
 internal sealed class MeshBroker : IDisposable
 {
-    public sealed record Snapshot(string CacheKey, ZoneMeshStatus Status, string? MeshPath, DateTime AsOfUtc)
+    /// <param name="StandInKey">Set while this zone has no mesh of its own yet and another season's
+    /// mesh answers for it (<see cref="MeshStandIn"/>). The status then reads MnemosyneCached, so
+    /// consumers walk, and MeshPath stays null: the file is not this zone's and must not be
+    /// seeded or handed out as if it were.</param>
+    public sealed record Snapshot(string CacheKey, ZoneMeshStatus Status, string? MeshPath, DateTime AsOfUtc,
+        string? StandInKey = null)
     {
         public static readonly Snapshot Empty = new("", ZoneMeshStatus.NotReady, null, DateTime.MinValue);
     }
@@ -122,10 +127,24 @@ internal sealed class MeshBroker : IDisposable
     /// <summary>The zone key the broker is serving now; empty before the first zone.</summary>
     public string CurrentKey => _currentKey;
 
+    /// <summary>The key to ask the service about: the zone's own, or its stand-in's while the
+    /// zone's own mesh is being built.</summary>
+    private string ServeKey
+    {
+        get
+        {
+            var key = _currentKey;
+            return Current is { StandInKey: { } standIn } current && current.CacheKey == key ? standIn : key;
+        }
+    }
+
+    private readonly IReadOnlyList<string> _standInDirectories;
+
     public MeshBroker(MnemosyneClient client, CacheSeeder seeder, VnavIpc vnav,
         Func<bool> autoSeed, Func<bool> buildOnMiss, Func<string, Task<Zone.SceneCaptureDto?>> captureScene,
-        Action<string> log)
+        Action<string> log, IReadOnlyList<string>? standInDirectories = null)
     {
+        _standInDirectories = standInDirectories ?? [];
         _client = client;
         _seeder = seeder;
         _vnav = vnav;
@@ -227,7 +246,7 @@ internal sealed class MeshBroker : IDisposable
     public async Task<PathAnswer> FindPathDetailedAsync(Vector3 from, Vector3 to, bool fly,
         float? tolerance = null, Vector3? avoidCenter = null, float avoidRadius = 0)
     {
-        var key = _currentKey;
+        var key = ServeKey;
         if (key.Length == 0)
         {
             Activity("findPath rejected: zone not ready");
@@ -303,7 +322,7 @@ internal sealed class MeshBroker : IDisposable
     public async Task<ReachableCellsAnswer> ReachableCellsAsync(Vector3 from, float radius, float cellSize,
         float minY, float maxY)
     {
-        var key = _currentKey;
+        var key = ServeKey;
         if (key.Length == 0)
         {
             Activity("reachableCells rejected: zone not ready");
@@ -352,7 +371,7 @@ internal sealed class MeshBroker : IDisposable
     /// meshNear (2026-10-04) looked exactly like a broken overlay.</summary>
     internal async Task<(MeshNearResponse? Mesh, string? Problem)> MeshNearAsync(Vector3 point, float radius)
     {
-        var key = _currentKey;
+        var key = ServeKey;
         if (key.Length == 0)
             return (null, "no mesh for this zone yet");
         var resp = await _client.MeshNearAsync(key, [point.X, point.Y, point.Z], radius).ConfigureAwait(false);
@@ -386,7 +405,7 @@ internal sealed class MeshBroker : IDisposable
 
     public async Task<Vector3?> NearestPointAsync(Vector3 p, float halfExtentXZ, float halfExtentY, bool reachableOnly)
     {
-        var key = _currentKey;
+        var key = ServeKey;
         if (key.Length == 0)
             return null;
         var resp = await _client.NearestPointAsync(key, [p.X, p.Y, p.Z], halfExtentXZ, halfExtentY, reachableOnly).ConfigureAwait(false);
@@ -395,7 +414,7 @@ internal sealed class MeshBroker : IDisposable
 
     public async Task<bool> IsPointOnMeshAsync(Vector3 p, float halfExtentY, bool allowUnreachable)
     {
-        var key = _currentKey;
+        var key = ServeKey;
         if (key.Length == 0)
             return false;
         var resp = await _client.IsPointOnMeshAsync(key, [p.X, p.Y, p.Z], halfExtentY, allowUnreachable).ConfigureAwait(false);
@@ -404,7 +423,7 @@ internal sealed class MeshBroker : IDisposable
 
     public async Task<Vector3?> PointOnFloorAsync(Vector3 p, float halfExtentXZ, bool allowUnreachable)
     {
-        var key = _currentKey;
+        var key = ServeKey;
         if (key.Length == 0)
             return null;
         var resp = await _client.PointOnFloorAsync(key, [p.X, p.Y, p.Z], halfExtentXZ, allowUnreachable).ConfigureAwait(false);
@@ -439,7 +458,7 @@ internal sealed class MeshBroker : IDisposable
     private async Task<BitmapResponse?> BuildBitmapCoreAsync(List<Vector3> startingPoints, string filename, float pixelSize,
         Vector3? minBounds, Vector3? maxBounds)
     {
-        var key = _currentKey;
+        var key = ServeKey;
         if (key.Length == 0 || startingPoints.Count == 0)
             return null;
         var starts = new float[startingPoints.Count][];
@@ -469,11 +488,22 @@ internal sealed class MeshBroker : IDisposable
         var sw = Stopwatch.StartNew();
         var retry = new MeshRetryPolicy();
         Snapshot snapshot;
+        string? standIn = null;
         while (true)
         {
             snapshot = await BuildSnapshotAsync(cacheKey).ConfigureAwait(false);
             if (_currentKey != cacheKey)
                 return; // zone changed while we were querying — stale result, drop it
+
+            // Before the retries, not after: they alone are 3 s of refused path requests.
+            if (snapshot.Status == ZoneMeshStatus.Missing && standIn == null
+                && (standIn = await FindStandInAsync(cacheKey).ConfigureAwait(false)) != null)
+            {
+                if (_currentKey != cacheKey)
+                    return;
+                Current = StandingIn(snapshot, standIn);
+                Activity($"no mesh for '{cacheKey}' yet — using '{standIn}' until it is built");
+            }
 
             // Negative answers are retried on MeshRetryPolicy's terms: zone entry is peak
             // contention on the mesh file, and while vnavmesh is building a seed stays profitable
@@ -494,7 +524,7 @@ internal sealed class MeshBroker : IDisposable
                 return;
         }
 
-        Current = snapshot;
+        Current = snapshot.Status == ZoneMeshStatus.Missing && standIn != null ? StandingIn(snapshot, standIn) : snapshot;
         Activity($"zone '{cacheKey}': {snapshot.Status} ({sw.Elapsed.TotalMilliseconds:0.0}ms"
             + (retry.Attempts > 1 ? $", attempt {retry.Attempts}" : "") + ")");
 
@@ -512,6 +542,21 @@ internal sealed class MeshBroker : IDisposable
             await SeedAsync(cacheKey).ConfigureAwait(false);
         else if (snapshot.Status is ZoneMeshStatus.Missing or ZoneMeshStatus.MnemosyneUnavailable)
             await WatchUntilReadyAsync(cacheKey, WatchMode.Missing).ConfigureAwait(false);
+    }
+
+    private static Snapshot StandingIn(Snapshot missing, string standIn)
+        => missing with { Status = ZoneMeshStatus.MnemosyneCached, MeshPath = null, StandInKey = standIn };
+
+    /// <summary>Another season's mesh of this zone that the service can serve now, or null.</summary>
+    private async Task<string?> FindStandInAsync(string cacheKey)
+    {
+        foreach (var key in MeshStandIn.Find(cacheKey, _standInDirectories).Take(3))
+        {
+            var mesh = await _client.GetMeshAsync(key).ConfigureAwait(false);
+            if (mesh is { Ok: true, Path: { } path } && NavmeshHeader.TryRead(path, out var header) && header.IsCurrent)
+                return key;
+        }
+        return null;
     }
 
     // The vnavmesh-replacement path: nobody has a mesh, so capture the live scene (only

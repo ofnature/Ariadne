@@ -127,6 +127,16 @@ meanwhile - it is a different key. `Ariadne.CaptureZone` still forces a rebuild 
 key; with the layout in the key it is no longer needed to pick up construction, and calling it from
 several clients on their own islands is fine (different keys; the service builds one at a time).
 
+**A town in a new season answers at once, on another season's mesh** (2026-12-17). The season is part of
+the cache key, so the first visit finds no mesh, and every request used to be refused for the 11 to 17 s
+the capture and build take. While this season's mesh is being made, Ariadne now answers from the newest
+mesh of the same zone in another season: `ZoneStatus` reads 3 and `Nav.IsReady` true within a moment of
+arriving, `Nav.BuildProgress` is >= 0 until the real mesh lands, and queries switch to it by themselves.
+Only towns, housing and open-world fields do this; elsewhere that part of the key is the shape of the
+place (ocean fishing, Cosmic Exploration). Everything else in the key must match. `RequestMesh` and
+`SeedVnavCache` never hand out the stand-in. A zone with no other season's mesh still reads 4 (Missing)
+until its build lands, so keep waiting on readiness before the first request after arriving.
+
 **A stall recovery that gained nothing steps back and plans round what is ahead** (2026-11-28, asked
 for by Calypso). Every stall of a walking move Ariadne planned is remembered as a circle a yalm ahead
 of the stall on the heading that stalled (radius 2 y), sent to the planner as a padded obstacle for

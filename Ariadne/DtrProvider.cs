@@ -37,17 +37,7 @@ internal sealed class DtrProvider : IDisposable
         if (!_entry.Shown)
             return;
 
-        var mesh = !_broker.MnemosyneConnected && _broker.Current.Status is ZoneMeshStatus.MnemosyneUnavailable or ZoneMeshStatus.NotReady
-            ? "Offline"
-            : _broker.Current.Status switch
-            {
-                ZoneMeshStatus.NotReady => "…",
-                ZoneMeshStatus.LocalCurrent or ZoneMeshStatus.MnemosyneCached => "Ready",
-                ZoneMeshStatus.MnemosyneUnavailable => "Offline",
-                ZoneMeshStatus.Missing => "No mesh",
-                _ => "?",
-            };
-
+        var mesh = MeshText(_broker.MnemosyneConnected, _broker.Current.Status, _broker.NavBuildProgress);
         var text = $"Ariadne: {mesh}";
         if (_config.DtrShowDetail)
         {
@@ -59,5 +49,23 @@ internal sealed class DtrProvider : IDisposable
 
         _entry.Text = text;
         _entry.Tooltip = _zoneWatcher.CurrentCacheKey.Length > 0 ? _zoneWatcher.CurrentCacheKey : "zone loading";
+    }
+
+    /// <summary>The mesh part of the line. A build of this zone (<paramref name="buildProgress"/> 0..1, -1 when
+    /// idle) stands beside "Ready" when an older mesh serves meanwhile, and in place of the status when none does.</summary>
+    internal static string MeshText(bool connected, ZoneMeshStatus status, float buildProgress)
+    {
+        var ready = status is ZoneMeshStatus.LocalCurrent or ZoneMeshStatus.MnemosyneCached;
+        if (buildProgress >= 0)
+            return $"{(ready ? "Ready | " : "")}Building {(int)(buildProgress * 100)}%";
+        if (ready)
+            return "Ready";
+        return status switch
+        {
+            ZoneMeshStatus.NotReady => connected ? "…" : "Offline",
+            ZoneMeshStatus.MnemosyneUnavailable => "Offline",
+            ZoneMeshStatus.Missing => "No mesh",
+            _ => "?",
+        };
     }
 }

@@ -172,6 +172,7 @@ internal sealed class MeshBroker : IDisposable
     {
         _currentKey = cacheKey;
         RecaptureReason = null;
+        _buildProgress = -1; // left mid-build: the old zone's watch no longer clears it
         Current = cacheKey.Length == 0
             ? Snapshot.Empty
             : new Snapshot(cacheKey, ZoneMeshStatus.NotReady, null, DateTime.UtcNow);

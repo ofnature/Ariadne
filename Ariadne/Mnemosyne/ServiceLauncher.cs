@@ -103,6 +103,85 @@ internal static class ServiceLauncher
         return true;
     }
 
+    // ---- stopped on purpose ----
+    // Every client starts a missing service, so stopping one means telling all of them. The note is a
+    // file beside the marker, which every client on the PC shares. It outlives the clients, and holds
+    // until someone presses Start, Restart or Reset.
+
+    private static bool _stopped;
+    private static DateTime _stoppedReadAt = DateTime.MinValue;
+
+    /// <summary>Someone pressed Stop on this PC. Read from disk at most once a second.</summary>
+    public static bool Stopped
+    {
+        get
+        {
+            if (DateTime.UtcNow - _stoppedReadAt > TimeSpan.FromSeconds(1))
+            {
+                _stopped = IsMarkedStopped();
+                _stoppedReadAt = DateTime.UtcNow;
+            }
+            return _stopped;
+        }
+    }
+
+    internal static string StoppedPath(string? appDataRoot = null) =>
+        Path.Combine(appDataRoot ?? AppDataRoot, "Mnemosyne", "service.stopped");
+
+    internal static bool IsMarkedStopped(string? appDataRoot = null) => File.Exists(StoppedPath(appDataRoot));
+
+    internal static void MarkStopped(bool stopped, string? appDataRoot = null)
+    {
+        var path = StoppedPath(appDataRoot);
+        if (stopped)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "Stopped from an Ariadne window. Start service there, or delete this file, to let it run again.");
+        }
+        else if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+        _stoppedReadAt = DateTime.MinValue;
+    }
+
+    /// <summary>The window's Stop button: stop every running service and keep every client on this
+    /// PC from starting one. The note goes first, or another client could relaunch in between.</summary>
+    public static void StopAndStay(Action<string> log, int? serverPid = null)
+    {
+        try
+        {
+            MarkStopped(true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"[Mnemosyne] not stopping the service: could not write {StoppedPath()}, so a client would start it again: {ex.Message}");
+            return;
+        }
+        log($"[Mnemosyne] stop asked for: stopped {Stop(serverPid, log)} service process(es); no client starts one until Start service");
+    }
+
+    /// <summary>The window's Start button: forget the stop and start the service now.</summary>
+    public static void Start(string? configuredPath, Action<string> log)
+    {
+        AllowStart(log);
+        TryLaunch(configuredPath, log);
+    }
+
+    // the pipe is absent, or about to be: launch on the next connect
+    private static void AllowStart(Action<string> log)
+    {
+        try
+        {
+            MarkStopped(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log($"[Mnemosyne] could not remove {StoppedPath()}, so the service stays stopped: {ex.Message}");
+        }
+        _nextAttempt = DateTime.MinValue;
+    }
+
     /// <summary>The window's Restart button: stop every running service so the next connect
     /// starts the one autostart resolves - the bundled build, or a development machine's own.
     /// The marker is kept: a dev build it names is the user's choice, and one naming an older
@@ -110,7 +189,7 @@ internal static class ServiceLauncher
     public static int Restart(Action<string> log, int? serverPid = null)
     {
         var killed = Stop(serverPid, log);
-        _nextAttempt = DateTime.MinValue; // the pipe is about to be absent: launch on the next connect
+        AllowStart(log);
         log($"[Mnemosyne] restart asked for: stopped {killed} service process(es), the next connect starts one");
         return killed;
     }
@@ -131,7 +210,7 @@ internal static class ServiceLauncher
         {
             log($"[Mnemosyne] could not remove the marker at {MarkerPath}: {ex.Message}");
         }
-        _nextAttempt = DateTime.MinValue; // the pipe is about to be absent: launch on the next connect
+        AllowStart(log);
         log($"[Mnemosyne] reset to the bundled service: stopped {killed} process(es) and forgot the marker; the bundled one starts next");
         return killed;
     }
@@ -294,7 +373,7 @@ internal static class ServiceLauncher
     /// cannot spin.</summary>
     public static bool TryLaunch(string? configuredPath, Action<string> log)
     {
-        if (DateTime.UtcNow < _nextAttempt)
+        if (Stopped || DateTime.UtcNow < _nextAttempt)
             return false;
         _nextAttempt = DateTime.UtcNow + Cooldown;
 

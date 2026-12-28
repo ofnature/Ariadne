@@ -1,4 +1,5 @@
 using Ariadne.Config;
+using Ariadne.Mnemosyne;
 using Ariadne.Movement;
 using Ariadne.Zone;
 using Dalamud.Game.Gui.Dtr;
@@ -37,7 +38,8 @@ internal sealed class DtrProvider : IDisposable
         if (!_entry.Shown)
             return;
 
-        var mesh = MeshText(_broker.MnemosyneConnected, _broker.Current.Status, _broker.NavBuildProgress);
+        var mesh = !_broker.MnemosyneConnected && ServiceLauncher.Stopped ? "Service stopped"
+            : MeshText(_broker.MnemosyneConnected, _broker.Current.Status, _broker.NavBuildProgress);
         var text = $"Ariadne: {mesh}";
         if (_config.DtrShowDetail)
         {

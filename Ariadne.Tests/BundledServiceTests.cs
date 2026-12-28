@@ -201,6 +201,19 @@ public class BundledServiceTests : IDisposable
     }
 
     [Fact]
+    public void Stopping_HoldsForEveryClient_UntilStarted()
+    {
+        var appData = AppData("never-ran"); // no Mnemosyne folder yet
+        Assert.False(ServiceLauncher.IsMarkedStopped(appData));
+        ServiceLauncher.MarkStopped(true, appData);
+        ServiceLauncher.MarkStopped(true, appData); // two windows, both pressed
+        Assert.True(ServiceLauncher.IsMarkedStopped(appData));
+        ServiceLauncher.MarkStopped(false, appData);
+        ServiceLauncher.MarkStopped(false, appData);
+        Assert.False(ServiceLauncher.IsMarkedStopped(appData));
+    }
+
+    [Fact]
     public void TheBundleIsNeverTreatedAsTheMarker()
     {
         // the window compares the marker against the build that is answering. A bundled service

@@ -133,6 +133,8 @@ internal sealed class MainWindow : Window
         ImGui.SameLine();
         if (_broker.MnemosyneConnected)
             ImGui.TextColored(Green, $"connected — {_broker.MnemosyneApp}");
+        else if (ServiceLauncher.Stopped)
+            ImGui.TextColored(Yellow, "stopped — no routes or meshes until you start it");
         else
             ImGui.TextColored(Red, "disconnected (start Mnemosyne or the stub; reconnects automatically)");
 
@@ -146,6 +148,22 @@ internal sealed class MainWindow : Window
                 ImGui.SetTooltip($"{_broker.MnemosyneProcessPath ?? "Windows did not say which program"}\n\nThis service does not say which build it is, so it predates 2026-09-20, or it is\nnot Mnemosyne.Service at all (an old MnemosyneStub). Restart service stops it.");
         }
 
+        if (_broker.MnemosyneConnected)
+        {
+            if (ImGui.Button("Stop service"))
+                ServiceLauncher.StopAndStay(m => Service.Log.Information(m), _broker.MnemosyneProcessId);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Stops the Mnemosyne service and keeps it stopped, for every game client on this PC, until\nyou press Start service. Frees its memory. Nothing can plan a route or build a mesh\nmeanwhile, and a mesh build in progress is lost.");
+        }
+        else
+        {
+            if (ImGui.Button("Start service"))
+                ServiceLauncher.Start(_config.MnemosyneServicePath, m => Service.Log.Information(m));
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Starts the Mnemosyne service, for every game client on this PC. Each one connects\nwithin half a minute.");
+        }
+
+        ImGui.SameLine();
         if (ImGui.Button("Restart service"))
             ServiceLauncher.Restart(m => Service.Log.Information(m), _broker.MnemosyneProcessId);
         if (ImGui.IsItemHovered())
@@ -712,7 +730,7 @@ internal sealed class MainWindow : Window
         if (_servicePipeUp)
             ImGui.TextColored(Green, "running — autostart idle");
         else if (_serviceExe != null)
-            ImGui.TextColored(Yellow, "not running — would start it");
+            ImGui.TextColored(Yellow, ServiceLauncher.Stopped ? "stopped — Start service on the Status tab" : "not running — would start it");
         else
             ImGui.TextColored(Red, "not running — cannot start it");
 

@@ -96,6 +96,10 @@ internal static class PathLegs
         return -1;
     }
 
+    /// <summary>How many waypoints are left in the leg covering a waypoint index; no limit where none does.</summary>
+    public static int LeftInLeg(IReadOnlyList<PathLeg> legs, int waypointIndex)
+        => IndexAt(legs, waypointIndex) is >= 0 and var i ? legs[i].End - waypointIndex : int.MaxValue;
+
     /// <summary>Unknown transitions are informational, never fatal: the leg survives with no
     /// transition, and the follower logs that it is following it as-is.</summary>
     private static LegTransition? ParseTransition(string? enter) => enter?.ToLowerInvariant() switch

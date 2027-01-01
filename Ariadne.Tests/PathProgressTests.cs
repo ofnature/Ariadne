@@ -81,6 +81,34 @@ public class PathProgressTests
     }
 
     [Fact]
+    public void AClimbStraightAboveTheWalksEnd_IsNotPassedWithIt()
+    {
+        // Coerthas Western Highlands, 2026-12-31: walk out, climb 32, cross over the rock
+        List<Vector3> Route() => Path((-226.8f, 80.8f, -247.7f), (-233.5f, 79.8f, -256f), (-233.5f, 111.8f, -255.9f), (-161.3f, 123.5f, -352.1f), (-161.3f, 91.5f, -352.1f));
+        PathLeg[] legs = [new(LegMode.Walk, null, 0, 0, 2), new(LegMode.Fly, LegTransition.Mount, 0, 2, 3)];
+        Vector3 now = new(-233.4f, 80f, -255.9f), before = new(-232.8f, 80f, -255.2f);
+
+        // the walk's rule, heights ignored, on the frame its last waypoint is reached
+        var route = Route();
+        route.RemoveAt(0);
+        PathProgress.Advance(route, now, before, 0.25f, 0, true, null, PathLegs.LeftInLeg(legs, 1));
+        Assert.Equal(new Vector3(-233.5f, 111.8f, -255.9f), route[0]);
+
+        // the flight's own rule: not passed from the ground, passed once up there
+        PathProgress.Advance(route, now, before, 0.25f, 0, false, null, PathLegs.LeftInLeg(legs, 2));
+        Assert.Equal(3, route.Count);
+        PathProgress.Advance(route, new(-233.5f, 112f, -255.9f), new(-233.5f, 111f, -255.9f), 0.25f, 0, false, null, PathLegs.LeftInLeg(legs, 2));
+        Assert.Equal(2, route.Count);
+    }
+
+    [Fact]
+    public void WaypointsNoLegCovers_ArePassedWithoutLimit()
+    {
+        Assert.Equal(int.MaxValue, PathLegs.LeftInLeg([], 0));
+        Assert.Equal(int.MaxValue, PathLegs.LeftInLeg([new(LegMode.Walk, null, 0, 0, 2)], 5));
+    }
+
+    [Fact]
     public void NoFinalTolerance_KeepsTheOldRule()
     {
         // externally supplied paths: the last waypoint passes on the same tolerance as any other

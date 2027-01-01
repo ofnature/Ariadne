@@ -234,7 +234,7 @@ internal sealed class PathFollower : IDisposable
         // Externally supplied paths keep vnavmesh's arrival rules exactly. A path MoveRequest
         // owns arrives by its goal, so its last waypoint is only "passed" when we are on it.
         PathProgress.Advance(_waypoints, player.Position, _posPreviousFrame, waypointTolerance, DestinationTolerance, IgnoreDeltaY,
-            IsExternalPath ? null : OwnedFinalTolerance(waypointTolerance));
+            IsExternalPath ? null : OwnedFinalTolerance(waypointTolerance), PathLegs.LeftInLeg(_legs, _legsConsumed));
         _legsConsumed += before - _waypoints.Count; // legs index into the array we were handed
 
         if (_waypoints.Count == 0)
